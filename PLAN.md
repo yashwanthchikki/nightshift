@@ -18,6 +18,63 @@ Overnight improvement for offline agents that share a model they cannot change.
 
 **Scope:** fixed workflows only. Prompts that a model writes on demand stay as plain text.
 
+## How people use it
+
+**Nothing changes while you build.** You write prompts as normal text, with any framework. nightshift comes in once, when the agent is finished and about to go into a Docker image.
+
+| When | What happens |
+|---|---|
+| **Building** | You work as usual. nightshift is not involved |
+| **Packing**, just before the image | One command moves each fixed prompt into a card and leaves a reference in its place |
+| **Running** | nightshift sits between the agent and the model, and swaps each reference for its card |
+| **At night** | Failed runs are replayed, and only the blamed card is improved, tested and switched on |
+
+### Packing
+
+```bash
+nightshift pack my_agent/ --out build/      # planned, not built yet
+```
+
+Before, in a tool's docstring:
+
+```python
+@tool
+def find_orders(city: str):
+    """Find open orders for a city. Do not use this for past orders, which are in ..."""
+```
+
+After, in `build/`:
+
+```python
+@tool
+def find_orders(city: str):
+    """[[nightshift:find_orders]]"""
+```
+
+- **Your source is never edited.** The packed copy goes in a separate folder.
+- **You approve the list.** It shows every prompt and tool description it found. You can drop any.
+- **Only fixed text moves.** Prompts put together while the agent runs are left alone and listed.
+- **Day one is identical.** Each card starts as your exact words, so the model receives exactly the same request as before. `pack` checks this and stops if anything differs.
+
+The reference does two jobs. It marks where the card goes, and it tells nightshift which step is calling. That is why this should not depend on the framework.
+
+### In Docker
+
+The image holds the first version of every card. Improved cards live on a **mounted volume**, so they survive restarts and new containers.
+
+- **Empty volume:** start from the cards in the image.
+- **New image with a changed prompt:** each card remembers the text it came from. If that text has changed, the learned version is set aside and the new text is used. An old lesson must not override a new instruction.
+- **Several containers at once:** they only read cards. One night job writes them, and a new version is switched on in one step.
+- **nightshift is missing or not running:** the agent must stop with a clear error. The model must never be sent a bare reference.
+- **Logs on the volume hold users' questions,** so they need a time limit and the same care as any user data.
+
+### What the user must provide
+
+1. **A way to rerun one question**, as a single function. Replay needs it.
+2. **Which tools are safe to rerun.** Anything that sends, pays or changes data is never rerun. Its saved result is used instead.
+3. **A way to know if a run was good:** a thumbs up or down, an automatic check, or both.
+4. **A small set of test questions with known answers**, for the check before a card goes live.
+
 ## Why nightshift, when other tools exist
 
 **What we do not claim:** none of the parts is new. Replay blame, learning beside a frozen model, and local training with a test and rollback all exist already.
@@ -110,7 +167,14 @@ Watch for:
 - lucky passes, where a wrong query happens to return the right rows
 - the number of reruns each failure costs
 
-### 3. One card
+### 3. Pack
+Build the pack command, the references and the volume, with plain text cards and no training.
+
+Test it on the SQL agent here and on one agent that was not written for nightshift.
+
+**Done when:** the packed agent sends the model exactly the same requests as the original, and a card changed on the volume is still there after the container is replaced.
+
+### 4. One card
 Train a card for the table picker only. Replay gives a wrong choice and a right choice for the same question, so training can simply push the right one above the wrong one.
 
 Compare four ways to store what is learned, using the same data:
@@ -121,7 +185,7 @@ Compare four ways to store what is learned, using the same data:
 
 **Done when:** at least one card beats the hand-written prompt on the gate set.
 
-### 4. The overnight loop
+### 5. The overnight loop
 Join it up: day of questions, replay, train the blamed cards, gate, then go live or roll back. Repeat for several simulated days.
 
 - Keep every card version so a rollback is a file swap.
@@ -129,7 +193,7 @@ Join it up: day of questions, replay, train the blamed cards, gate, then go live
 
 **Done when:** the score over simulated days is plotted, including days when the gate rejected the update.
 
-### 5. Final results and release
+### 6. Final results and release
 Run Mini-Dev once, with three seeds. Publish the code, readme and a short post.
 
 ## What to report
@@ -155,16 +219,9 @@ Kaggle: about 30 GPU hours a week, 12 hours per session, two T4s with 16 GB each
 
 ## What makes it a library people would pick
 
-- **Small surface.** Wrap an existing workflow, run it, then improve it (a sketch, not built yet):
-
-```python
-agent = nightshift.wrap(workflow, nodes=["router", "table_picker"])
-agent.run(question)              # logs every decision
-nightshift.improve(agent)        # replay, train, test, go live or roll back
-```
-
+- **One command, at the end.** Nobody has to change how they build. See "How people use it".
 - **Works with the model server people already run.** Anything with an OpenAI-style address: vLLM, llama.cpp, Ollama, LM Studio.
-- **Works on workflows people already have.** The aim is that an agent only changes its model address. nightshift sits in between, recognises each step by its fixed prompt, logs it and adds that step's card. To replay, it also needs one function that reruns the workflow. LangGraph first.
+- **Works on workflows people already have.** The agent only changes its model address. nightshift sits in between and finds each step by its reference.
 - **Runs with no GPU in five minutes.** A toy example on a fake database, so a visitor sees the loop work before installing anything heavy.
 - **Shows its reasoning.** Each night writes a one-page report: what failed, which node was blamed, what changed, and whether it went live.
 
@@ -180,6 +237,7 @@ Vector cards cannot work everywhere, because most servers accept only text. So t
 
 - **Training vector cards** always needs a Hugging Face copy of the same model, for the night only.
 - **A vector card fits one model only.** Changing the model means training it again. Text cards carry over, but should be tested again.
+- **Tool descriptions use text cards.** They are sent as structured data, where vectors do not fit.
 - KV-Skill style cards change the model's inner layers, so they need more than an address. Treat them as Hugging Face only.
 
 ### The readme, in order
@@ -188,13 +246,14 @@ Vector cards cannot work everywhere, because most servers accept only text. So t
 2. The five-minute example.
 3. The comparison table from this plan.
 4. Results, including what did not work.
-5. When **not** to use it: changing workflows, cloud-only models, or too little feedback.
+5. When **not** to use it: prompts that change while running, cloud-only models, or too little feedback.
 
 ## Repo layout
 
 ```
 nightshift/
   agent/      nodes, workflow, run logger
+  pack/       move prompts into cards, leave references
   replay/     change one decision, rerun, assign blame
   cards/      storage types, save, load, versions
   train/      card training, gate, rollback

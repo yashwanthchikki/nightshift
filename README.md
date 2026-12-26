@@ -13,6 +13,8 @@ Several teams share one local model, so nobody can fine-tune it. Your agent keep
 3. train a small add-on for that step only
 4. test it, then switch it on or throw it away
 
+You would build your agent as usual, with normal text prompts. Just before you make the Docker image, one command moves the prompts into files called cards and leaves references behind. After that, only the cards change.
+
 [PLAN.md](PLAN.md) has the full plan, how it compares with existing tools, and the claims it still has to prove.
 
 ## Try it, no GPU needed
@@ -78,6 +80,7 @@ pytest
 
 - [x] Baseline agent, run log and safe query checker
 - [ ] Replay that finds the step to blame
+- [ ] The pack command, for use before building an image
 - [ ] One trained add-on
 - [ ] The overnight loop
 - [ ] Results
