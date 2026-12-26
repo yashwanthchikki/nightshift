@@ -2,7 +2,7 @@
 
 Overnight improvement for offline agents that share a model they cannot change.
 
-> **Early work.** The baseline agent and replay exist so far. Nothing learns yet, and nothing has been measured on a real model.
+> **Early work.** The baseline agent, replay and the pack command exist so far. Nothing learns yet, and nothing has been measured on a real model.
 
 ## The idea
 
@@ -47,6 +47,44 @@ agent.run(question, force={"table_picker": ["shop.orders_archive"]}).sql
 # SELECT COUNT(*) FROM orders_archive WHERE city = 'Delhi'    (right)
 ```
 
+## Pack a finished agent
+
+Build your agent as usual. When it is ready to ship:
+
+```bash
+nightshift pack my_agent --out build --check "python app.py 'a typical question'"
+```
+
+This copies the agent to `build/`, moves its prompts into `build/nightshift_cards/` and leaves references behind. Your own code is not changed. It shows you the list first.
+
+`--check` runs your command on both copies and compares every request that reaches the model. If one differs, do not ship that build. Without `--upstream`, a stand-in model answers "OK" to everything, so tools are never called. Add `--upstream http://localhost:8000/v1` to use your real model.
+
+**What it finds:** `@tool` docstrings, system messages, and variables or arguments named like a prompt. Add others with `--include NAME`. Text that is put together while the agent runs is left alone and listed. Only Python files are read.
+
+Then start the agent through nightshift, which swaps each reference for its card:
+
+```bash
+cd build
+nightshift exec --volume /volume --upstream http://localhost:8000/v1 -- python app.py
+```
+
+Your agent must read its model address from `OPENAI_BASE_URL`, as the OpenAI client and LangChain do. In a Dockerfile, use that command as the `CMD` and mount a volume at `/volume`:
+
+```dockerfile
+# your usual steps, plus:
+RUN pip install git+https://github.com/yashwanthchikki/nightshift
+COPY build/ /app
+WORKDIR /app
+CMD ["nightshift", "exec", "--volume", "/volume", "--upstream", "http://model:8000/v1", "--", "python", "app.py"]
+```
+
+- **Logs:** requests and answers are kept on the volume for 30 days. They hold your users' questions. Change this with `--keep-days`, or use `0` for no logs.
+- **Cards:** `nightshift cards --volume /volume` lists them. `--use NAME=0` goes back to the original text.
+- **Freeze:** set `NIGHTSHIFT_FROZEN=1` to stop all changes to cards.
+- **Feedback:** each answer carries an `X-Nightshift-Run` header. Send it back to `/nightshift/feedback` as `{"run_id": "...", "good": false}`.
+
+The LangGraph test agent works from start to finish this way. It has not been tried inside a real container yet.
+
 ## Find the node to blame
 
 ```bash
@@ -90,7 +128,7 @@ pytest
 
 - [x] Baseline agent, run log and safe query checker
 - [x] Replay that finds the step to blame (toy data only so far)
-- [ ] The pack command, for use before building an image
+- [x] The pack command, for use before building an image
 - [ ] One trained add-on
 - [ ] The overnight loop
 - [ ] Results

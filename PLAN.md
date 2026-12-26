@@ -32,7 +32,7 @@ Overnight improvement for offline agents that share a model they cannot change.
 ### Packing
 
 ```bash
-nightshift pack my_agent/ --out build/      # planned, not built yet
+nightshift pack my_agent/ --out build/ --check "python ask_one_question.py"
 ```
 
 Before, in a tool's docstring:
@@ -48,13 +48,14 @@ After, in `build/`:
 ```python
 @tool
 def find_orders(city: str):
-    """[[nightshift:find_orders]]"""
+    """[[nightshift:find_orders:0218c834]]"""
 ```
 
 - **Your source is never edited.** The packed copy goes in a separate folder.
 - **You approve the list.** It shows every prompt and tool description it found. You can drop any.
 - **Only fixed text moves.** Prompts put together while the agent runs are left alone and listed.
-- **Day one is identical.** Each card starts as your exact words, so the model receives exactly the same request as before. `pack` checks this and stops if anything differs.
+- **Day one is identical.** Each card starts as your exact words, so the model should receive exactly the same request as before. `--check` proves it: it runs your command on both copies, compares every request, and says which cards were never used.
+- **The number in the reference** comes from the original text. If the code and the cards do not belong together, the request is refused.
 
 The reference does two jobs. It marks where the card goes, and it tells nightshift which step is calling. That is why this should not depend on the framework.
 
@@ -64,8 +65,8 @@ The image holds the first version of every card. Improved cards live on a **moun
 
 - **Empty volume:** start from the cards in the image.
 - **New image with a changed prompt:** each card remembers the text it came from. If that text has changed, the learned version is set aside and the new text is used. An old lesson must not override a new instruction.
-- **Several containers at once:** they only read cards. One night job writes them, and a new version is switched on in one step.
-- **nightshift is missing or not running:** the agent must stop with a clear error. The model must never be sent a bare reference.
+- **Several containers at once:** they only read cards. One night job writes them, and a new version is switched on in one step. The logs are not yet safe to share between containers.
+- **nightshift is not running:** the agent cannot reach its model, so it stops. **One hole is left:** if the agent has a fixed model address and ignores nightshift, the model gets bare references. `nightshift exec` warns about this when the agent stops, but cannot prevent it.
 - **Logs on the volume hold users' questions,** so they need a time limit and the same care as any user data.
 
 ### Built to be shipped and left alone
@@ -183,7 +184,7 @@ Watch for:
 - the number of reruns each failure costs
 
 ### 3. Pack
-Build the pack command, the references and the volume, with plain text cards and no training.
+Build the pack command, the references and the volume, with plain text cards and no training. **Built**, for prompts in Python code. Prompts kept in YAML, JSON or text files are not found yet.
 
 Test it on the SQL agent here and on one agent that was not written for nightshift.
 

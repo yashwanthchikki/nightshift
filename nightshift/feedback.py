@@ -3,7 +3,7 @@
 The app sends each answer out with its run_id. When someone presses thumbs up or down, the
 front end sends the run_id back and the backend calls:
 
-    FeedbackLog("cards/feedback.jsonl").add(run_id, good=False)
+    FeedbackLog("/volume/feedback.jsonl").add(run_id, good=False)
 
 Many apps will never add buttons, so `judge_signals` also looks at what happened on its own.
 """

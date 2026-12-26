@@ -13,7 +13,10 @@ dependencies = []
 
 [project.optional-dependencies]
 hf = ["torch>=2.4", "transformers>=4.56", "accelerate"]
-test = ["pytest"]
+test = ["pytest", "langchain", "langchain-openai", "langgraph"]
+
+[project.scripts]
+nightshift = "nightshift.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["nightshift*"]

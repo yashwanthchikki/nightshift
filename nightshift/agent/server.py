@@ -20,15 +20,18 @@ _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 class ServerModel:
     """
-    base_url      e.g. http://localhost:8000/v1
+    base_url      e.g. http://localhost:8000/v1. If left out, OPENAI_BASE_URL is used
     name          the model's name on that server
     api_key_env   name of the environment variable that holds the key, if one is needed.
                   The key itself never goes in the config, because the config is saved in the log.
     extra         extra request fields, e.g. {"chat_template_kwargs": {"enable_thinking": false}}
     """
 
-    def __init__(self, base_url: str, name: str, api_key_env: str | None = None,
+    def __init__(self, name: str, base_url: str | None = None, api_key_env: str | None = None,
                  timeout: float = 300.0, retries: int = 3, extra: dict[str, Any] | None = None):
+        base_url = base_url or os.environ.get("OPENAI_BASE_URL")
+        if not base_url:
+            raise ValueError("give the model a base_url, or set OPENAI_BASE_URL")
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.name = name
         self.timeout = timeout

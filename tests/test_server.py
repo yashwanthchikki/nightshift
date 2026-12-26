@@ -53,14 +53,14 @@ def reply(text, tokens=None):
 
 def test_scores_come_from_the_likely_tokens(serve):
     url, seen = serve(lambda b: reply("B", [("B", {"B": -0.1, " A": -2.0, "A": -3.0, "x": -4.0})]))
-    got = ServerModel(url, "m").score("p", ["A", "B", "C"])
+    got = ServerModel("m", url).score("p", ["A", "B", "C"])
     assert got.scores == [-2.0, -0.1, -3.0] and got.prompt_tokens == 7
     assert seen[0][0]["temperature"] == 0
 
 
 def test_a_label_cut_into_two_tokens_uses_the_written_reply(serve):
     url, _ = serve(lambda b: reply("AB", [("A", {"A": -0.1, "B": -3.0}), ("B", {"B": 0.0})]))
-    assert ServerModel(url, "m").score("p", ["A", "B", "AB"]).scores == [0, 0, 1]
+    assert ServerModel("m", url).score("p", ["A", "B", "AB"]).scores == [0, 0, 1]
 
 
 def test_server_without_logprobs(serve):
@@ -68,7 +68,7 @@ def test_server_without_logprobs(serve):
         return (400, {"error": "logprobs not supported"}) if "logprobs" in body else reply("**C**.")
 
     url, seen = serve(answer)
-    model = ServerModel(url, "m")
+    model = ServerModel("m", url)
     assert model.score("p", ["A", "B", "C"]).scores == [0, 0, 1]
     model.score("p", ["A", "B", "C"])
     assert len(seen) == 3  # it does not ask for logprobs again
@@ -78,25 +78,25 @@ def test_server_without_logprobs(serve):
 def test_a_reply_that_is_not_a_label_is_an_error(serve, text):
     url, _ = serve(lambda b: reply(text))
     with pytest.raises(ModelError):
-        ServerModel(url, "m").score("p", ["A", "B"])
+        ServerModel("m", url).score("p", ["A", "B"])
 
 
 def test_too_long_fails_one_question_but_a_wrong_name_stops_the_run(serve):
     url, _ = serve(lambda b: (400, {"error": "too long"}))
     with pytest.raises(ModelError):
-        ServerModel(url, "m").score("p", ["A"])
+        ServerModel("m", url).score("p", ["A"])
     url, _ = serve(lambda b: (404, {"error": "no such model"}))
     with pytest.raises(ConnectionError):
-        ServerModel(url, "m").write("p", 5)
+        ServerModel("m", url).write("p", 5)
 
 
 def test_busy_server_is_tried_again_and_a_dead_one_stops_the_run(serve, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda s: None)
     answers = iter([(503, {}), reply("ok")])
     url, _ = serve(lambda b: next(answers))
-    assert ServerModel(url, "m").write("p", 5).text == "ok"
+    assert ServerModel("m", url).write("p", 5).text == "ok"
     with pytest.raises(ConnectionError):
-        ServerModel("http://127.0.0.1:9/v1", "m").write("p", 5)
+        ServerModel("m", "http://127.0.0.1:9/v1").write("p", 5)
 
 
 def test_key_is_sent_but_never_saved(serve, tmp_path, monkeypatch):
