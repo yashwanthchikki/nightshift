@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,10 +33,14 @@ class Run:
 
     question_id: str
     question: str
+    evidence: str = ""
     decisions: list[Decision] = field(default_factory=list)
     db_id: str = ""  # database the agent chose, not the correct one
     sql: str = ""
     error: str = ""  # the model could not finish this question
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)  # sent out with the answer
+    session: str = ""  # which conversation it belongs to, if the app has one
+    time: float = field(default_factory=time.time)
     result: dict[str, Any] = field(default_factory=dict)  # filled in by the checker
 
     def decision(self, node: str) -> Decision | None:

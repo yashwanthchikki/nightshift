@@ -79,6 +79,8 @@ class Checker:
             "error": got.error,
             "gold_tables": [f"{gold_db_id}.{t}" for t in gold.tables],
             "used_tables": [f"{db_id}.{t}" for t in got.tables],
+            # Right rows from the wrong tables are usually luck. Replay does not count them as a fix.
+            "same_tables": db_id == gold_db_id and got.tables == gold.tables,
             # An empty or one-value answer is easy to match by luck.
             "easy_to_match": len(gold.rows) == 0 or gold.rows in ({(0,)}, {(None,)}),
         }

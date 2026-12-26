@@ -35,7 +35,7 @@ class Agent:
         self.table_lines = {t.key: t.summary(max_columns) for t in tables}
 
     def run(self, question: str, evidence: str = "", question_id: str = "",
-            force: Mapping[str, Any] | None = None) -> Run:
+            force: Mapping[str, Any] | None = None, session: str = "") -> Run:
         """Answer one question.
 
         `force` fixes the output of chosen nodes, for example
@@ -46,7 +46,7 @@ class Agent:
         unknown = set(force) - set(NODES)
         if unknown:
             raise ValueError(f"unknown nodes: {sorted(unknown)}")
-        run = Run(question_id=question_id, question=question)
+        run = Run(question_id=question_id, question=question, evidence=evidence, session=session)
         fields = {"question": " ".join(question.split()),
                   "evidence": " ".join(evidence.split()) or "none"}
 
@@ -55,6 +55,36 @@ class Agent:
         except ModelError as e:
             run.error = str(e)
         return run
+
+    def rerun(self, run: Run, force: Mapping[str, Any]) -> Run:
+        """Answer the same question again with some decisions fixed."""
+        return self.run(run.question, run.evidence, run.question_id, force, run.session)
+
+    def alternatives(self, run: Run, node: str, limit: int = 5) -> list[Any]:
+        """Other decisions this node could have made, most likely first."""
+        made = run.decision(node)
+        if made.kind == "text":
+            limit_tokens = 200 if node == "planner" else self.max_new_tokens
+            tried = self.model.sample(made.prompt, limit_tokens, limit)
+            same = {clean_sql(made.output) if node == "sql_writer" else made.output.strip()}
+            fresh = []
+            for text in tried:
+                key = clean_sql(text) if node == "sql_writer" else text.strip()
+                if key not in same:
+                    same.add(key)
+                    fresh.append(text)
+            return fresh
+        order = [o for _, o in sorted(zip(made.scores, made.options), key=lambda x: -x[0])]
+        if node != "table_picker":
+            return [o for o in order if o != made.output][:limit]
+        choices = []
+        for lead in order:
+            db_id = self.tables[lead].db_id
+            rest = [t for t in order if t != lead and self.tables[t].db_id == db_id]
+            choice = [lead, *rest][: self.max_tables]
+            if choice != made.output:
+                choices.append(choice)
+        return choices[:limit]
 
     def _answer(self, run: Run, fields: dict, force: dict) -> None:
         route = self._route(run, fields, force)

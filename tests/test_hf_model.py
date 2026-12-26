@@ -57,3 +57,22 @@ def test_limits(folder):
         m.score("a much longer prompt than ten tokens", ["A"])
     with pytest.raises(ValueError):
         m.labels(5000)
+
+
+def test_vectors_in_place_of_text_give_the_same_answer(folder):
+    """What vector cards rely on: text turned into vectors beforehand changes nothing."""
+    from safetensors import safe_open
+
+    m = HFModel(folder, dtype="float32", device="cpu")
+    ids = m._encode("pick a table")
+    with safe_open(f"{folder}/model.safetensors", "pt") as f:  # reads one table, not the model
+        table = f.get_tensor("model.embed_tokens.weight")
+    with torch.inference_mode():
+        text = m.model(input_ids=ids).logits
+        vectors = m.model(inputs_embeds=table[ids]).logits
+    assert torch.equal(text, vectors)
+
+
+def test_samples(folder):
+    m = HFModel(folder, dtype="float32", device="cpu")
+    assert m.sample("hello", 6, 3) == m.sample("hello", 6, 3) and len(set(m.sample("hello", 6, 3))) > 1

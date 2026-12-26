@@ -112,6 +112,10 @@ class ServerModel:
         return Written(choice["message"].get("content") or "", usage.get("prompt_tokens", 0),
                        usage.get("completion_tokens", 0))
 
+    def sample(self, prompt: str, max_new_tokens: int, n: int) -> list[str]:
+        return [self._chat(prompt, max_new_tokens, temperature=0.8, top_p=0.95, seed=i)[0]
+                ["message"].get("content") or "" for i in range(n)]
+
 
 def _without_thinking(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()

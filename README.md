@@ -2,7 +2,7 @@
 
 Overnight improvement for offline agents that share a model they cannot change.
 
-> **Early work.** Only the baseline agent exists so far. Nothing learns yet, and there are no results to report.
+> **Early work.** The baseline agent and replay exist so far. Nothing learns yet, and nothing has been measured on a real model.
 
 ## The idea
 
@@ -47,6 +47,16 @@ agent.run(question, force={"table_picker": ["shop.orders_archive"]}).sql
 # SELECT COUNT(*) FROM orders_archive WHERE city = 'Delhi'    (right)
 ```
 
+## Find the node to blame
+
+```bash
+python -m nightshift.replay runs/toy-learn --planted 10
+```
+
+For each failed run, this changes one decision at a time and runs the question again. If changing exactly one node fixes it, that node is blamed. If several could fix it, or none can, it says so and blames nobody.
+
+`--planted 10` also breaks nodes on purpose in up to 10 correct runs, to see whether replay can find them. On the toy data it finds all 10. That shows that the code works, not that the idea does: the toy is tiny, and planted mistakes are easier than real ones.
+
 ## Use your own model
 
 Any local server with an OpenAI-style address should work, such as vLLM, llama.cpp, Ollama or LM Studio. No GPU or PyTorch is needed on the machine that runs the agent. Edit the address and model name in [configs/toy-server.json](configs/toy-server.json), then:
@@ -79,7 +89,7 @@ pytest
 ## Status
 
 - [x] Baseline agent, run log and safe query checker
-- [ ] Replay that finds the step to blame
+- [x] Replay that finds the step to blame (toy data only so far)
 - [ ] The pack command, for use before building an image
 - [ ] One trained add-on
 - [ ] The overnight loop

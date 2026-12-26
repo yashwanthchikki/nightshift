@@ -13,6 +13,7 @@ import subprocess
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Callable
 
 from .agent.log import Run, RunLog
 from .agent.model import load_model
@@ -56,6 +57,20 @@ def _commit() -> str:
         return "unknown"
 
 
+def gold_judge(checker: Checker, questions: list) -> Callable[[Run], dict]:
+    """Checks a run against the benchmark's correct query."""
+    by_id = {q.id: q for q in questions}
+
+    def judge(run: Run) -> dict:
+        q = by_id[run.question_id]
+        about = {"gold_db_id": q.db_id, "difficulty": q.difficulty}
+        if run.error:
+            return about | {"correct": False, "error": f"model: {run.error}"}
+        return about | checker.check(run.db_id, run.sql, q.db_id, q.sql)
+
+    return judge
+
+
 def run_benchmark(config: dict, split: str, out: Path, limit: int | None = None,
                   max_hours: float | None = None) -> dict:
     """Answer the questions and log every run. Carries on from an earlier, unfinished run."""
@@ -86,6 +101,7 @@ def run_benchmark(config: dict, split: str, out: Path, limit: int | None = None,
     log = RunLog(out / "runs.jsonl")
     done = {r.question_id: r for r in log.read()}
     questions = data.splits[split][:limit]
+    judge = gold_judge(checker, questions)
     for i, q in enumerate(questions, 1):
         if q.id in done:
             continue
@@ -93,11 +109,7 @@ def run_benchmark(config: dict, split: str, out: Path, limit: int | None = None,
             print("Time limit reached. Run the same command again to carry on.")
             break
         run = agent.run(q.text, q.evidence, q.id)
-        run.result = {"gold_db_id": q.db_id, "difficulty": q.difficulty}
-        if run.error:
-            run.result |= {"correct": False, "error": f"model: {run.error}"}
-        else:
-            run.result |= checker.check(run.db_id, run.sql, q.db_id, q.sql)
+        run.result = judge(run)
         log.append(run)
         done[q.id] = run
         if i % 20 == 0 or i == len(questions):

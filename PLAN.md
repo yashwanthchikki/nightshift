@@ -68,12 +68,23 @@ The image holds the first version of every card. Improved cards live on a **moun
 - **nightshift is missing or not running:** the agent must stop with a clear error. The model must never be sent a bare reference.
 - **Logs on the volume hold users' questions,** so they need a time limit and the same care as any user data.
 
-### What the user must provide
+### Built to be shipped and left alone
+
+Often the developer hands over an image and never sees it again. Nobody at the other end will write a test set. So **the developer provides everything once, at pack time**, and it goes into the image:
 
 1. **A way to rerun one question**, as a single function. Replay needs it.
 2. **Which tools are safe to rerun.** Anything that sends, pays or changes data is never rerun. Its saved result is used instead.
-3. **A way to know if a run was good:** a thumbs up or down, an automatic check, or both.
-4. **A small set of test questions with known answers**, for the check before a card goes live.
+3. **A set of test questions with known answers.** New cards must pass it before going live. It is also the one place where replay can be sure that a fix is right.
+
+After that, the container works alone. It learns at night, rolls back if the score drops and writes a short report. One switch freezes all learning.
+
+### Feedback
+
+Every answer has a **run ID**. The front end gets it with the answer and sends it back with a thumbs up or down. The backend then needs one line: `FeedbackLog(path).add(run_id, good=False)`.
+
+Many apps will never add buttons, so nightshift also notices errors, and people asking nearly the same thing again. A vote always beats a guess. No signal means "unknown", never "good".
+
+**The limit:** these signals say that an answer was probably wrong. They do not say what the right answer was, so replay cannot confirm a fix from them alone. Without known answers, nightshift can only count and report such failures. This is open question 1, and the biggest gap between the benchmark and real use.
 
 ## Why nightshift, when other tools exist
 
@@ -151,7 +162,11 @@ Build the three nodes with plain text prompts, a run logger and an execution che
 **Done when:** the same seed gives the same score twice, and every decision in a run can be read from its log.
 
 ### 2. Replay, with no training
-Try an existing replay tool first, and write our own only if none fits. Our router and table picker choose from fixed lists, so replay can try each likely alternative directly.
+We wrote our own small version instead of using an existing tool. Our router and table picker choose from fixed lists, so replay can try each likely alternative directly.
+
+Two rules came out of the first tests on toy data, where it found none of the planted mistakes:
+- **A planted fault must stay broken on every rerun.** Otherwise replay is right to call it unstable.
+- **A fix must read the right tables, not only return the right rows.** Wrong queries sometimes give the right number by luck.
 
 Plant a known mistake at one node, then see whether replay finds it. Compare against:
 - picking a node at random

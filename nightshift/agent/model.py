@@ -36,6 +36,9 @@ class Model(Protocol):
 
     def write(self, prompt: str, max_new_tokens: int) -> Written: ...
 
+    def sample(self, prompt: str, max_new_tokens: int, n: int) -> list[str]:
+        """Write n different attempts. Replay uses these to test a node that writes text."""
+
 
 class ToyModel:
     """A fake model made of word matching. It lets the whole loop run with no GPU.
@@ -76,6 +79,11 @@ class ToyModel:
             if where:
                 text += f" WHERE city = '{where.group(1)}'"
         return Written(text, len(prompt.split()), len(text.split()))
+
+    def sample(self, prompt: str, max_new_tokens: int, n: int) -> list[str]:
+        first = self.write(prompt, max_new_tokens).text
+        other = [first.split(" WHERE")[0], first.replace("COUNT(*)", "COUNT(*) + 1")]
+        return [first, *other][:n]
 
 
 class HFModel:
@@ -150,6 +158,20 @@ class HFModel:
         new = out[0, ids.shape[1]:]
         return Written(self.tokenizer.decode(new, skip_special_tokens=True),
                        ids.shape[1], len(new))
+
+    def sample(self, prompt: str, max_new_tokens: int, n: int) -> list[str]:
+        ids = self._encode(prompt)
+        pad = self.tokenizer.pad_token_id
+        texts = []
+        for seed in range(n):  # one at a time, to stay inside a small GPU
+            self.torch.manual_seed(seed)
+            with self._guard():
+                out = self.model.generate(
+                    input_ids=ids, attention_mask=self.torch.ones_like(ids),
+                    max_new_tokens=max_new_tokens, do_sample=True, temperature=0.8, top_p=0.95,
+                    pad_token_id=pad if pad is not None else self.tokenizer.eos_token_id)
+            texts.append(self.tokenizer.decode(out[0, ids.shape[1]:], skip_special_tokens=True))
+        return texts
 
 
 def load_model(config: dict) -> Model:

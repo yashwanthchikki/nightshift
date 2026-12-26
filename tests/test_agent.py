@@ -23,6 +23,7 @@ def config(tmp_path):
 
 def without_times(run):
     raw = json.loads(run.to_json())
+    del raw["run_id"], raw["time"]
     for d in raw["decisions"]:
         d.pop("seconds")
     return raw
