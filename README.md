@@ -1,1 +1,67 @@
 # nightshift
+
+Overnight improvement for offline agents that share a model they cannot change.
+
+> **Early work.** Only the baseline agent exists so far. Nothing learns yet, and there are no results to report.
+
+## The idea
+
+Several teams share one local model, so nobody can fine-tune it. Your agent keeps making the same mistakes, and rewording prompts by hand only goes so far. The plan is that each night, nightshift will:
+
+1. take the runs that failed
+2. replay them with one decision changed, to find the step that caused the failure
+3. train a small add-on for that step only
+4. test it, then switch it on or throw it away
+
+[PLAN.md](PLAN.md) has the full plan, how it compares with existing tools, and the claims it still has to prove.
+
+## Try it, no GPU needed
+
+```bash
+git clone https://github.com/yashwanthchikki/nightshift
+cd nightshift
+pip install -e .
+python -m nightshift.run configs/toy.json
+```
+
+This runs the agent on two tiny invented databases, using a fake model made of word matching. It gets 5 of 7 right. Both mistakes come from lookalike tables, such as `orders` and `orders_archive`.
+
+Every decision is saved in `runs/toy-learn/runs.jsonl`: the options, their scores, the prompt and the choice.
+
+You can also fix one decision and let the rest run again, which is what replay will build on:
+
+```python
+from nightshift.agent import Agent
+from nightshift.agent.model import ToyModel
+from nightshift.bench.schema import read_tables
+from nightshift.bench.toy import build_toy
+
+agent = Agent(ToyModel(), read_tables(build_toy().databases), max_tables=2)
+question = "How many past orders are there in Delhi?"
+
+agent.run(question).sql
+# SELECT COUNT(*) FROM orders WHERE city = 'Delhi'            (wrong table)
+agent.run(question, force={"table_picker": ["shop.orders_archive"]}).sql
+# SELECT COUNT(*) FROM orders_archive WHERE city = 'Delhi'    (right)
+```
+
+## Run it on BIRD
+
+Open [notebooks/kaggle_baseline.ipynb](notebooks/kaggle_baseline.ipynb) on Kaggle with a GPU. It starts with 20 questions and estimates the time for the rest.
+
+Scores from this repo **cannot be compared with the BIRD leaderboard**. The agent has to find the right table among all the databases at once, and the questions are split differently.
+
+## Tests
+
+```bash
+pip install -e ".[test]"
+pytest
+```
+
+## Status
+
+- [x] Baseline agent, run log and safe query checker
+- [ ] Replay that finds the step to blame
+- [ ] One trained add-on
+- [ ] The overnight loop
+- [ ] Results

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nightshift"
+version = "0.0.1"
+description = "Overnight improvement for offline agents that share a model they cannot change."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+hf = ["torch>=2.4", "transformers>=4.56", "accelerate"]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["nightshift*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,5 @@
+{
+  "data": {"kind": "toy"},
+  "model": {"kind": "toy"},
+  "agent": {"max_tables": 2}
+}

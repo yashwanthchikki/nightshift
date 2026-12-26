@@ -1,0 +1,6 @@
+{
+  "data": {"kind": "bird", "dev_dir": "data/dev", "mini_dev_dir": "data/minidev", "seed": 0},
+  "model": {"kind": "hf", "name": "microsoft/Phi-4-mini-instruct", "dtype": "float16"},
+  "agent": {"max_tables": 4, "max_columns": 12, "max_new_tokens": 400},
+  "query_timeout": 30
+}
