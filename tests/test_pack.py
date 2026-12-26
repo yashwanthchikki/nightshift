@@ -15,6 +15,7 @@ from nightshift.cards import Card, CardStore
 from nightshift.cli import main
 from nightshift.gateway import RUN_HEADER, Gateway
 from nightshift.pack import make_plan, rewrite, write_build
+from nightshift.versions import Versions
 
 HERE = Path(__file__).parent
 
@@ -165,7 +166,7 @@ def model():
 @pytest.fixture
 def gateway(tmp_path, model):
     CardStore.create(tmp_path / "image", [Card("a", "Say hello.")])
-    g = Gateway(CardStore(tmp_path / "image", tmp_path / "volume"), model[0]).start()
+    g = Gateway(Versions(tmp_path / "image", tmp_path / "volume"), model[0]).start()
     yield g
     g.shutdown()
     g.server_close()
@@ -209,7 +210,7 @@ def test_gateway_swaps_logs_and_takes_feedback(gateway, model):
 
 def test_a_new_card_is_used_at_once(gateway, model):
     ref = gateway.store.originals["a"].reference
-    gateway.store.activate("a", gateway.store.save("a", "Say hello warmly."))
+    gateway.store.use("a", gateway.store.save("a", "Say hello warmly."))
     ask(gateway, ref)
     assert model[1][-1][1]["messages"][0]["content"] == "Say hello warmly."
 
@@ -261,8 +262,8 @@ def test_langgraph_agent_from_start_to_finish(tmp_path, model, capfd):
     assert "TODAY_PROMPT: put together while the agent runs" in text
 
     # Change one card, then start the container again: the lesson is still there.
-    store = CardStore(out / "nightshift_cards", volume)
-    store.activate("system_prompt", store.save("system_prompt", "Learned words."))
+    store = Versions(out / "nightshift_cards", volume)
+    store.use("system_prompt", store.save("system_prompt", "Learned words."))
     for _ in range(2):
         model[1].clear()
         done = subprocess.run(
@@ -307,7 +308,8 @@ def test_check_catches_a_changed_request(tmp_path, capfd):
 def test_exec_passes_on_the_exit_code_and_warns(tmp_path):
     CardStore.create(tmp_path / "image", [Card("a", "Say hello.")])
     done = subprocess.run(
-        [sys.executable, "-m", "nightshift.cli", "exec", "--cards", str(tmp_path / "image"), "--upstream",
+        [sys.executable, "-m", "nightshift.cli", "exec", "--cards", str(tmp_path / "image"),
+         "--volume", str(tmp_path / "volume"), "--upstream",
          "http://127.0.0.1:9/v1", "--port", "0", "--", sys.executable, "-c", "raise SystemExit(7)"],
         capture_output=True, text=True, env=os.environ)
     assert done.returncode == 7 and "never called the model" in done.stderr

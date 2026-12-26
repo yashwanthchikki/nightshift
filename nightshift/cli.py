@@ -10,12 +10,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .cards import CardError, CardStore
 from .gateway import Gateway
-from .pack import CARDS_FOLDER, make_plan, write_build
+from .pack import make_plan, write_build
+from .versions import CARDS_FOLDER, VERSIONS_FOLDER, Version, Versions
 
 
 def _names(values: list[str] | None) -> set[str]:
@@ -142,18 +144,12 @@ def _check(a: argparse.Namespace, source: Path, out: Path) -> int:
     return 0
 
 
-def _store(a: argparse.Namespace) -> CardStore:
-    return CardStore(a.cards, a.volume)
-
-
-def _warn_if_lost(store: CardStore) -> None:
-    if store.volume is None:
-        print("nightshift: no --volume, so nothing is logged and cards cannot change.", file=sys.stderr)
+def _store(a: argparse.Namespace) -> Versions:
+    return Versions(a.cards, a.volume)
 
 
 def _serve(a: argparse.Namespace) -> int:
     store = _store(a)
-    _warn_if_lost(store)
     gateway = Gateway(store, a.upstream, a.host, a.port, a.keep_days)
     print(f"nightshift: {len(store.originals)} cards, listening on {gateway.url}", file=sys.stderr)
     try:
@@ -169,7 +165,6 @@ def _exec(a: argparse.Namespace) -> int:
     if not command:
         raise ValueError("say which command starts the agent, after --")
     store = _store(a)
-    _warn_if_lost(store)
     gateway = Gateway(store, a.upstream, "127.0.0.1", a.port, a.keep_days).start()
     child = subprocess.Popen(command, env=_agent_env(gateway.url))
     for s in (signal.SIGTERM, signal.SIGINT):
@@ -182,13 +177,92 @@ def _exec(a: argparse.Namespace) -> int:
     return code if code >= 0 else 128 - code
 
 
-def _cards(a: argparse.Namespace) -> int:
-    store = _store(a)
+def _open(a: argparse.Namespace) -> Versions:
+    return Versions(a.build / CARDS_FOLDER, a.volume)
+
+
+def _line(v: Version, active: int) -> str:
+    scores = " ".join(f"{k}={x:g}" for k, x in v.scores.items())
+    return (f"{'*' if v.number == active else ' '} {v.number:3}  "
+            f"{'words + vector' if v.vector else 'words':15} {scores:26} {v.note}").rstrip()
+
+
+def _list(a: argparse.Namespace) -> int:
+    cards = _open(a)
+    if a.name:
+        for v in cards.all(a.name):
+            print(_line(v, cards.active(a.name)))
+        return 0
+    for name in cards.originals:
+        print(f"{name:28} on version {cards.active(name)}, newest is {cards.versions(name)[-1]}")
+    return 0
+
+
+def _show(a: argparse.Namespace) -> int:
+    print(_open(a).words(a.name, a.version))
+    return 0
+
+
+def _diff(a: argparse.Namespace) -> int:
+    print(_open(a).diff(a.name, a.old, a.new) or "The words are the same.")
+    return 0
+
+
+def _save(a: argparse.Namespace) -> int:
+    text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
+    number = _open(a).save(a.name, text.strip("\n"), a.note)
+    print(f"Saved {a.name} version {number}. To switch to it: nightshift use {a.name} {number}")
+    return 0
+
+
+def _use(a: argparse.Namespace) -> int:
+    _open(a).use(a.name, a.version)
+    print(f"{a.name} is now on version {a.version}.")
+    return 0
+
+
+def _rollback(a: argparse.Namespace) -> int:
+    print(f"{a.name} is back on version {_open(a).rollback(a.name, a.version)}.")
+    return 0
+
+
+def _train(a: argparse.Namespace) -> int:
+    from .train import Trainer, judge_with, read_tests
+
+    cards = _open(a)
+    trainer = Trainer(cards, a.ask, a.upstream, a.model, judge_with(a.judge) if a.judge else None,
+                      a.timeout, a.tries, a.max_prompts, say=lambda s: print(s, flush=True))
+    out = trainer.run(read_tests(a.tests))
+    print(f"\n{out.message} ({trainer.runs} runs of the agent)")
+    if out.version is None:
+        return 0
     if a.use:
-        name, _, version = a.use.partition("=")
-        store.activate(name, int(version))
-    for name in store.originals:
-        print(f"{name:28} version {store.active(name)} of {store.versions(name)[-1]}")
+        cards.use(out.name, out.version)
+        print(f"{out.name} is now on version {out.version}. To undo: nightshift rollback {out.name}")
+    else:
+        print(f"See it:  nightshift diff {out.name} {cards.active(out.name)} {out.version}\n"
+              f"Use it:  nightshift use {out.name} {out.version}")
+    return 0
+
+
+def _history(a: argparse.Namespace) -> int:
+    for h in _open(a).history():
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(h["time"])) if h["time"] else ""
+        print(f"{h['change']:4}  {when:16}  {h['what']}")
+    return 0
+
+
+def _restore(a: argparse.Namespace) -> int:
+    _open(a).restore(a.change)
+    print(f"Every prompt is back as it was after change {a.change}.")
+    return 0
+
+
+def _release(a: argparse.Namespace) -> int:
+    used = _open(a).release(a.out)
+    for name, number in used.items():
+        print(f"{name:28} version {number}")
+    print(f"\nFinished code is in {a.out}. It does not need nightshift.")
     return 0
 
 
@@ -207,12 +281,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--upstream", help="real model to use for the check. Default: a stand-in")
     s.set_defaults(run=_pack)
 
-    def common(s, upstream=True):
+    def common(s):
         s.add_argument("--cards", type=Path, default=Path(CARDS_FOLDER))
-        s.add_argument("--volume", type=Path, help="folder that survives a new container")
-        if upstream:
-            s.add_argument("--upstream", required=True, help="the model's address, ending in /v1")
-            s.add_argument("--keep-days", type=int, default=30, help="how long to keep logs. 0 = no logs")
+        s.add_argument("--volume", type=Path,
+                       help=f"where versions and logs are kept. Default: {VERSIONS_FOLDER}, beside the build")
+        s.add_argument("--upstream", required=True, help="the model's address, ending in /v1")
+        s.add_argument("--keep-days", type=int, default=30, help="how long to keep logs. 0 = no logs")
 
     s = sub.add_parser("serve", help="run the gateway on its own")
     common(s)
@@ -226,15 +300,49 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("command", nargs=argparse.REMAINDER)
     s.set_defaults(run=_exec)
 
-    s = sub.add_parser("cards", help="show the cards, or switch one to another version")
-    common(s, upstream=False)
-    s.add_argument("--use", metavar="NAME=VERSION", help="0 is the original text")
-    s.set_defaults(run=_cards)
+    def command(name: str, run, help: str, *arguments: tuple) -> None:
+        s = sub.add_parser(name, help=help)
+        for flag, options in arguments:
+            s.add_argument(flag, **options)
+        s.add_argument("--build", type=Path, default=Path("build"), help="folder made by pack")
+        s.add_argument("--volume", type=Path,
+                       help=f"where versions are kept. Default: {VERSIONS_FOLDER}, beside the build")
+        s.set_defaults(run=run)
+
+    name = ("name", {})
+    command("list", _list, "show all prompts, or every version of one", ("name", {"nargs": "?"}))
+    command("show", _show, "print the words of a version", name,
+            ("version", {"nargs": "?", "type": int}))
+    command("diff", _diff, "compare the words of two versions", name,
+            ("old", {"type": int}), ("new", {"type": int}))
+    command("save", _save, "keep new words as a new version", name,
+            ("file", {"help": "a text file, or - to type or pipe it in"}), ("--note", {"default": ""}))
+    command("use", _use, "switch a prompt to a version", name, ("version", {"type": int}))
+    command("rollback", _rollback, "take one prompt back", name,
+            ("version", {"nargs": "?", "type": int, "help": "default: the one used before. 0 = original"}))
+    command("history", _history, "show every change to the whole agent")
+    command("restore", _restore, "take the whole agent back to a change", ("change", {"type": int}))
+    command("train", _train, "improve one prompt, using test questions. Runs only when you ask",
+            ("--tests", {"required": True, "type": Path,
+                         "help": 'one {"question": "...", "answer": "..."} on each line'}),
+            ("--ask", {"required": True, "metavar": "COMMAND",
+                       "help": "asks the agent one question, added at the end, and prints the answer. "
+                               "Your agent's tools really run, so use test data"}),
+            ("--upstream", {"required": True, "help": "the model's address, ending in /v1"}),
+            ("--model", {"help": "writes the new wording. Default: the model that the agent uses"}),
+            ("--judge", {"metavar": "COMMAND", "help": "your own check of an answer. Default: the "
+                                                      "right answer must appear in the reply"}),
+            ("--tries", {"type": int, "default": 3, "help": "new wordings for each prompt"}),
+            ("--max-prompts", {"type": int, "default": 5, "help": "prompts to try, most suspicious first"}),
+            ("--timeout", {"type": float, "default": 120.0, "help": "seconds for one question"}),
+            ("--use", {"action": "store_true", "help": "switch to the new version at once"}))
+    command("release", _release, "write finished code with the chosen words in it",
+            ("--out", {"type": Path, "default": Path("dist")}))
 
     a = p.parse_args(argv)
     try:
         return a.run(a)
-    except (CardError, ValueError, RuntimeError) as e:
+    except (CardError, ValueError, RuntimeError, OSError) as e:
         print(f"nightshift: {e}", file=sys.stderr)
         return 2
 

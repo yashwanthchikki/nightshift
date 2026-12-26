@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .cards import REFERENCE, Card, CardStore
+from .versions import CARDS_FOLDER
 
-CARDS_FOLDER = "nightshift_cards"
 _IGNORED = {".git", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache", ".mypy_cache"}
 _PROMPT_NAME = re.compile(r"prompt|instruction|persona|system_?message|^system$", re.I)
 _SYSTEM_CLASS = re.compile(r"^System(Message|Prompt)\w*$")

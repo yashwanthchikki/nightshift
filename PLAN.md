@@ -1,6 +1,6 @@
 # nightshift: build plan
 
-Overnight improvement for offline agents that share a model they cannot change.
+Better prompts for multi-step agents on local models, with version control for every prompt.
 
 ## The problem
 
@@ -10,24 +10,44 @@ Overnight improvement for offline agents that share a model they cannot change.
 
 ## The idea
 
-1. Each fixed node in the workflow gets a small **card**: learned numbers stored beside the frozen model.
-2. During the day, the agent logs every decision and whether the run succeeded.
-3. At night, failed runs are **replayed** with one decision changed at a time. If changing a decision fixes the run, that node gets the blame.
-4. Only the blamed node's card is trained.
-5. New cards go live only if they pass a fixed test. Otherwise the old ones stay.
+1. Each fixed prompt in the workflow becomes a **card** with versions.
+2. While the agent is being tested, someone asks nightshift to train.
+3. It finds the prompt that causes the mistakes, and improves only that one.
+4. A new version is kept only if it passes questions it has not seen. It is used only when someone says so.
+5. The chosen versions are released as finished code, and nothing changes after that.
 
 **Scope:** fixed workflows only. Prompts that a model writes on demand stay as plain text.
 
 ## How people use it
 
-**Nothing changes while you build.** You write prompts as normal text, with any framework. nightshift comes in once, when the agent is finished and about to go into a Docker image.
+**Training belongs to testing, not to live use.** That is when there are known answers to check against. It also fits companies whose tools move to an MCP server when they go live, because what they need then is plain words.
 
 | When | What happens |
 |---|---|
 | **Building** | You work as usual. nightshift is not involved |
-| **Packing**, just before the image | One command moves each fixed prompt into a card and leaves a reference in its place |
-| **Running** | nightshift sits between the agent and the model, and swaps each reference for its card |
-| **At night** | Failed runs are replayed, and only the blamed card is improved, tested and switched on |
+| **Packing** | One command moves each fixed prompt into a card and leaves a reference in its place |
+| **Testing** | You train when you want, compare versions, and go back when one is worse |
+| **Releasing** | One command writes finished code with the chosen words. It does not need nightshift |
+
+### Two forms of each version
+
+| | Words | Vector |
+|---|---|---|
+| Made by | The model rewrites, and test questions score each wording | Training against the frozen model |
+| Works on | Anything, including MCP tools | Hugging Face, or vLLM with prompt embeddings on |
+| Can be read | Yes | No |
+| Status | Built | Versions can store one. Training and using one are not built |
+
+- **They are trained separately, and go forward and back together.** A trained vector does not turn back into useful words, so the words cannot be made from it.
+- **Each has its own score,** because they will not behave the same.
+- **A vector fits one model only,** so a version records which.
+
+### Rules for training
+
+- **Only on demand.** Starting, restarting or losing power never trains and never switches a version.
+- **Saved is not used.** A person switches to a new version, unless they add `--use`.
+- **Nothing is written until the end.** Stopping half-way leaves no trace.
+- **Nothing is deleted.** Every version stays in one folder, and only the `in_use` part is needed to run.
 
 ### Packing
 
@@ -59,33 +79,18 @@ def find_orders(city: str):
 
 The reference does two jobs. It marks where the card goes, and it tells nightshift which step is calling. That is why this should not depend on the framework.
 
-### In Docker
+### What the developer provides
 
-The image holds the first version of every card. Improved cards live on a **mounted volume**, so they survive restarts and new containers.
+1. **Test questions with known answers.** Half are for learning and half for checking.
+2. **A command that asks the agent one question** and prints the answer.
+3. **Test data that is safe to use many times.** Tools really run during training.
 
-- **Empty volume:** start from the cards in the image.
-- **New image with a changed prompt:** each card remembers the text it came from. If that text has changed, the learned version is set aside and the new text is used. An old lesson must not override a new instruction.
-- **Several containers at once:** they only read cards. One night job writes them, and a new version is switched on in one step. The logs are not yet safe to share between containers.
-- **nightshift is not running:** the agent cannot reach its model, so it stops. **One hole is left:** if the agent has a fixed model address and ignores nightshift, the model gets bare references. `nightshift exec` warns about this when the agent stops, but cannot prevent it.
-- **Logs on the volume hold users' questions,** so they need a time limit and the same care as any user data.
+### Known weak points
 
-### Built to be shipped and left alone
-
-Often the developer hands over an image and never sees it again. Nobody at the other end will write a test set. So **the developer provides everything once, at pack time**, and it goes into the image:
-
-1. **A way to rerun one question**, as a single function. Replay needs it.
-2. **Which tools are safe to rerun.** Anything that sends, pays or changes data is never rerun. Its saved result is used instead.
-3. **A set of test questions with known answers.** New cards must pass it before going live. It is also the one place where replay can be sure that a fix is right.
-
-After that, the container works alone. It learns at night, rolls back if the score drops and writes a short report. One switch freezes all learning.
-
-### Feedback
-
-Every answer has a **run ID**. The front end gets it with the answer and sends it back with a thumbs up or down. The backend then needs one line: `FeedbackLog(path).add(run_id, good=False)`.
-
-Many apps will never add buttons, so nightshift also notices errors, and people asking nearly the same thing again. A vote always beats a guess. No signal means "unknown", never "good".
-
-**The limit:** these signals say that an answer was probably wrong. They do not say what the right answer was, so replay cannot confirm a fix from them alone. Without known answers, nightshift can only count and report such failures. This is open question 1, and the biggest gap between the benchmark and real use.
+- **The checking half wears out.** Each round of training picks what does well on it, so after many rounds its score looks better than it should. Keep some questions that nightshift never sees, for a final test.
+- **Few questions mean lucky wins.** With 10 questions in the check, one more right answer may be chance.
+- **One prompt at a time.** Mistakes that need two prompts to change together are not fixed.
+- **Prompts in YAML, JSON or text files, or in a prompt manager,** are not found yet.
 
 ## Why nightshift, when other tools exist
 
@@ -96,15 +101,17 @@ Many apps will never add buttons, so nightshift also notices errors, and people 
 | Existing work | What it does well | What it leaves out for this use |
 |---|---|---|
 | Causal Agent Replay, agent-bisect, CausalFlow | Find the step that caused a failure by rerunning it | They diagnose or repair a run. We found no sign that they train the step that failed |
-| COSAC, C3 | Use what-if credit to train several LLM agents | Research training methods, not an overnight add-on for a deployed workflow |
+| COSAC, C3 | Use what-if credit to train several LLM agents | Research training methods, not a tool for an agent that is already built |
 | KV-Skill | Stores skills beside a frozen model, learned from rewards | No per-step blame. Its authors name credit assignment as a limit on long tasks |
 | Sleep-Time Training | Improves an agent between sessions | Changes the model's weights, used 8 H800 GPUs and a cloud model for repairs |
 | LiveModels, ORIGAMI Evolve | Train add-ons for a local model from feedback, test them, and roll back | From their public descriptions, they improve one model's answers. We saw no blame across the steps of a workflow |
-| PinPatch | Keeps the model frozen, finds the step to blame, keeps an edit only if a rerun confirms it | Edits written procedures. It does not train an add-on for each step |
+| PinPatch | Keeps the model frozen, finds the step to blame, keeps an edit only if a rerun confirms it | **The closest to our word training.** We saw no packing of an existing agent and no vectors |
 | FineStep | Step-level credit for text-to-SQL, tested on BIRD | Trains the SQL model itself, so it does not fit a shared model |
-| GEPA | Improves text prompts from few runs | Leaves text prompts, which still take up context on every call |
+| GEPA, DSPy | Improve the text prompts of a whole program, using a score and the traces of its runs | The program has to be written for, or connected to, their framework. We have not compared results |
 
-**nightshift = replay blame + train only the blamed step + a test before going live + rollback, all offline.**
+**nightshift = works on an agent that is already built + changes only the prompt at fault + a version history for each prompt + words and vectors side by side, all offline.**
+
+The rewriting itself is not our edge. GEPA could later do that part inside nightshift.
 
 ### Where we try to win
 
@@ -121,8 +128,8 @@ Each claim needs a number. If a number fails, the claim comes out of the readme.
 1. **Better blame gives better learning.** Training only the replay-blamed node beats training every node, on the same GPU budget.
 2. **Per-step cards beat one add-on for the whole agent.** Compare with a single LoRA trained on all the feedback, with the same test and rollback. This stands in for LiveModels-style tools.
 3. **It beats the easy option.** The cards beat a GEPA-improved text prompt that uses the same local model.
-4. **It is safe to leave running.** The gate stops bad updates, including ones we plant on purpose.
-5. **It is light.** One night runs on free Kaggle GPUs, with no network calls while it works.
+4. **It refuses bad updates,** including ones we plant on purpose.
+5. **It is light.** One round of training runs on free Kaggle GPUs, with no calls to the internet.
 6. **It leaves others alone.** With no card loaded, the shared model's output is identical to before.
 
 If claim 3 fails, say so and keep text prompts as a supported card type. The loop is still useful.
@@ -184,30 +191,29 @@ Watch for:
 - the number of reruns each failure costs
 
 ### 3. Pack
-Build the pack command, the references and the volume, with plain text cards and no training. **Built**, for prompts in Python code. Prompts kept in YAML, JSON or text files are not found yet.
+Build the pack command, the references and the versions folder, with plain text cards and no training. **Built**, for prompts in Python code. Prompts kept in YAML, JSON or text files are not found yet.
 
 Test it on the SQL agent here and on one agent that was not written for nightshift.
 
-**Done when:** the packed agent sends the model exactly the same requests as the original, and a card changed on the volume is still there after the container is replaced.
+**Done when:** the packed agent sends the model exactly the same requests as the original, and a changed card is still there after a restart.
 
-### 4. One card
-Train a card for the table picker only. Replay gives a wrong choice and a right choice for the same question, so training can simply push the right one above the wrong one.
+### 4. Train the words, with versions
+Improve one prompt on demand, keep every version, and release finished code. **Built**, and tested with fake models only.
+
+For now, `train` finds the prompt at fault by trying new wordings for each one. Replay (stage 2) works only on the test agent here. Using it first would mean fewer wordings to try.
+
+**Done when:** on a real model, a trained prompt beats the hand-written one on questions it has not seen.
+
+### 5. Train the vectors
+Train a vector for the table picker, starting from its words. Replay gives a wrong and a right choice for the same question, so training can push the right one above the wrong one.
 
 Compare four ways to store what is learned, using the same data:
 - KV-Skill style external memory
 - soft prompt
 - LoRA
-- improved text prompt
+- the trained words from stage 4
 
-**Done when:** at least one card beats the hand-written prompt on the gate set.
-
-### 5. The overnight loop
-Join it up: day of questions, replay, train the blamed cards, gate, then go live or roll back. Repeat for several simulated days.
-
-- Keep every card version so a rollback is a file swap.
-- Penalise cards for moving too far from their starting point.
-
-**Done when:** the score over simulated days is plotted, including days when the gate rejected the update.
+**Done when:** at least one beats the trained words.
 
 ### 6. Final results and release
 Run Mini-Dev once, with three seeds. Publish the code, readme and a short post.
@@ -217,9 +223,9 @@ Run Mini-Dev once, with three seeds. Publish the code, readme and a short post.
 | Question | Measure |
 |---|---|
 | Does replay find the right node? | Blame accuracy against the three baselines |
-| Does the agent improve? | Correct results per simulated day |
+| Does the agent improve? | Correct results after each round of training |
 | Is it cheaper to run? | Prompt tokens and seconds per question |
-| What does a night cost? | GPU minutes, split into replay and training |
+| What does a round of training cost? | GPU minutes |
 | Which part matters? | Results with replay off, and with the gate off |
 
 The comparison that matters most is **training the blamed node against training every node, on the same GPU budget**.
@@ -231,7 +237,7 @@ Kaggle: about 30 GPU hours a week, 12 hours per session, two T4s with 16 GB each
 - A 9-hour run uses nearly a third of the week, so plan for **about three long runs a week**, not one a day.
 - Save progress after every step so a stopped session can resume.
 - Use a model of about 3 to 4 billion parameters. The model name is a setting, not hard-coded.
-- Time 20 questions before the first long run. Nobody should guess how long a night takes.
+- Time 20 questions before the first long run. Nobody should guess how long a round takes.
 
 ## What makes it a library people would pick
 
@@ -239,7 +245,7 @@ Kaggle: about 30 GPU hours a week, 12 hours per session, two T4s with 16 GB each
 - **Works with the model server people already run.** Anything with an OpenAI-style address: vLLM, llama.cpp, Ollama, LM Studio.
 - **Works on workflows people already have.** The agent only changes its model address. nightshift sits in between and finds each step by its reference.
 - **Runs with no GPU in five minutes.** A toy example on a fake database, so a visitor sees the loop work before installing anything heavy.
-- **Shows its reasoning.** Each night writes a one-page report: what failed, which node was blamed, what changed, and whether it went live.
+- **Shows its reasoning.** Each round of training shows what it tried, what changed, and the scores before and after.
 
 ### Fixed input length
 
@@ -268,14 +274,14 @@ Vector cards cannot work everywhere, because most servers accept only text. So t
 | vLLM started with `--enable-prompt-embeds` | Yes | Yes | Yes, but vLLM says to enable it for trusted users only |
 | Any other OpenAI-style server | Yes | Yes | No |
 
-- **Training vector cards** always needs a Hugging Face copy of the same model, for the night only.
+- **Training vector cards** always needs a Hugging Face copy of the same model, only while training.
 - **A vector card fits one model only.** Changing the model means training it again. Text cards carry over, but should be tested again.
 - **Tool descriptions use text cards.** They are sent as structured data, where vectors do not fit.
 - KV-Skill style cards change the model's inner layers, so they need more than an address. Treat them as Hugging Face only.
 
 ### The readme, in order
 
-1. One sentence and one chart: score per simulated night, against the alternatives.
+1. One sentence and one chart: score after each round of training, against the alternatives.
 2. The five-minute example.
 3. The comparison table from this plan.
 4. Results, including what did not work.
@@ -286,10 +292,11 @@ Vector cards cannot work everywhere, because most servers accept only text. So t
 ```
 nightshift/
   agent/      nodes, workflow, run logger
-  pack/       move prompts into cards, leave references
+  pack.py     move prompts into cards, leave references
   replay/     change one decision, rerun, assign blame
-  cards/      storage types, save, load, versions
-  train/      card training, gate, rollback
+  versions.py history, rollback, restore, release
+  train.py    improve one prompt on demand
+  gateway.py  swap references for cards while testing
   bench/      BIRD loading, splits, execution checker
 configs/      model, data and run settings
 notebooks/    one Kaggle notebook that clones the repo and runs a config
@@ -304,7 +311,7 @@ tests/        small fake database, runs without a GPU
 
 ## Open questions
 
-1. **Who says a replay worked outside a benchmark?** BIRD has correct answers. Real use does not. Options: a saved set of questions with known answers, corrected queries from users, or only trusting failures that raise an error.
+1. **How many test questions are enough?** To be measured on BIRD, by training with 10, 30 and 100.
 2. **Where does training run?** It needs the model to run backwards, so it needs either a separate copy of the same model or quiet hours on the shared server.
 3. **Which base model?** Pick one whose licence and origin suit the restricted settings this is aimed at.
 
@@ -313,4 +320,4 @@ tests/        small fake database, runs without a GPU
 - **Group cards:** one user gives too little feedback to learn from. Cluster similar users and pool their feedback, with a shared card, then a group card, then a small personal adjustment.
 - **Small router:** train a tiny model such as Laya on the same feedback.
 - **Smaller cards:** compress them once they work.
-- **Readable cards:** turn a card back into text so a person can check what it learned.
+- **Learning after release,** from thumbs up or down. The feedback log exists, but a thumbs down does not say what the right answer was.

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nightshift"
 version = "0.0.1"
-description = "Overnight improvement for offline agents that share a model they cannot change."
+description = "Better prompts for multi-step agents on local models, with version control for every prompt."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

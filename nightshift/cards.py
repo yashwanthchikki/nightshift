@@ -2,9 +2,12 @@
 
 The image holds the original text of every card and is only read:
     <image>/<name>.json
-Improved versions live on a volume, so they survive a new container:
-    <volume>/cards/<name>/<hash of the original text>/v0001.json
-    <volume>/cards/<name>/<hash of the original text>/active
+Everything else is in one folder, called the volume here:
+    <volume>/in_use/<name>.json      the version in use, complete. The agent needs only this
+    <volume>/all/<name>/<hash of the original text>/v0001.json      every version ever saved
+
+So git or Docker can ignore everything except in_use. A version changes only when someone asks for
+it. Starting, stopping or losing power never does.
 
 Because the folder is named after the original text, a rewritten prompt starts fresh and its old
 lessons are set aside without being deleted.
@@ -46,9 +49,12 @@ class Card:
 
 
 def _write(path: Path, text: str) -> None:
-    """Write in one step, so that no reader ever sees half a file."""
+    """Write in one step, so that a reader, or a power cut, finds the old file or the new one."""
     temp = path.with_name(f".{path.name}.{os.getpid()}")
-    temp.write_text(text, encoding="utf-8")
+    with temp.open("w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(temp, path)
 
 
@@ -78,49 +84,38 @@ class CardStore:
     def _folder(self, name: str) -> Path | None:
         if self.volume is None:
             return None
-        return self.volume / "cards" / name / text_hash(self._original(name).text)
+        return self.volume / "all" / name / text_hash(self._original(name).text)
+
+    def _in_use(self, name: str) -> dict:
+        """The version in use. Empty means the original text."""
+        original = self._original(name)
+        if self.volume is None:
+            return {}
+        path = self.volume / "in_use" / f"{name}.json"
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if raw["original"] != text_hash(original.text):
+                return {}  # the prompt has been rewritten since
+            if not isinstance(raw["text"], str) or not isinstance(raw["version"], int):
+                raise ValueError("wrong contents")
+            return raw
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"nightshift: {path} cannot be read ({e!r}). Using the original text.", file=sys.stderr)
+            return {}
 
     def active(self, name: str) -> int:
         """The version in use. 0 is the original text."""
-        folder = self._folder(name)
-        try:
-            return int((folder / "active").read_text()) if folder else 0
-        except (FileNotFoundError, ValueError):
-            return 0
+        return self._in_use(name).get("version", 0)
 
     def text(self, name: str) -> str:
-        version = self.active(name)
-        if version == 0:
-            return self._original(name).text
-        try:
-            path = self._folder(name) / f"v{version:04d}.json"
-            return json.loads(path.read_text(encoding="utf-8"))["text"]
-        except (OSError, ValueError, KeyError) as e:
-            print(f"nightshift: {name} version {version} cannot be read ({e}). "
-                  "Using the original text.", file=sys.stderr)
-            return self._original(name).text
+        return self._in_use(name).get("text", self._original(name).text)
 
     def versions(self, name: str) -> list[int]:
         folder = self._folder(name)
         found = folder.glob("v*.json") if folder and folder.is_dir() else []
         return [0, *sorted(int(p.stem[1:]) for p in found)]
-
-    def save(self, name: str, text: str, note: str = "") -> int:
-        """Keep a new version. It is not used until it is activated."""
-        folder = self._need_volume(name)
-        folder.mkdir(parents=True, exist_ok=True)
-        version = self.versions(name)[-1] + 1
-        with (folder / f"v{version:04d}.json").open("x", encoding="utf-8") as f:
-            json.dump({"text": text, "note": note, "time": time.time()}, f, ensure_ascii=False)
-        return version
-
-    def activate(self, name: str, version: int) -> None:
-        """Switch versions. Going back is the same call with an older number."""
-        folder = self._need_volume(name)
-        if version not in self.versions(name):
-            raise CardError(f"{name} has no version {version}")
-        folder.mkdir(parents=True, exist_ok=True)
-        _write(folder / "active", str(version))
 
     def _need_volume(self, name: str) -> Path:
         if os.environ.get("NIGHTSHIFT_FROZEN"):
