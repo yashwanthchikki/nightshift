@@ -163,9 +163,24 @@ agent.run(question)              # logs every decision
 nightshift.improve(agent)        # replay, train, test, go live or roll back
 ```
 
-- **Works on workflows people already have.** LangGraph first.
+- **Works with the model server people already run.** Anything with an OpenAI-style address: vLLM, llama.cpp, Ollama, LM Studio.
+- **Works on workflows people already have.** The aim is that an agent only changes its model address. nightshift sits in between, recognises each step by its fixed prompt, logs it and adds that step's card. To replay, it also needs one function that reruns the workflow. LangGraph first.
 - **Runs with no GPU in five minutes.** A toy example on a fake database, so a visitor sees the loop work before installing anything heavy.
 - **Shows its reasoning.** Each night writes a one-page report: what failed, which node was blamed, what changed, and whether it went live.
+
+### What works where
+
+Vector cards cannot work everywhere, because most servers accept only text. So there are two kinds of card, and the same loop runs on both.
+
+| Model setup | Log and replay | Text cards | Vector cards |
+|---|---|---|---|
+| Hugging Face, in the same process | Yes | Yes | Yes |
+| vLLM started with `--enable-prompt-embeds` | Yes | Yes | Yes, but vLLM says to enable it for trusted users only |
+| Any other OpenAI-style server | Yes | Yes | No |
+
+- **Training vector cards** always needs a Hugging Face copy of the same model, for the night only.
+- **A vector card fits one model only.** Changing the model means training it again. Text cards carry over, but should be tested again.
+- KV-Skill style cards change the model's inner layers, so they need more than an address. Treat them as Hugging Face only.
 
 ### The readme, in order
 

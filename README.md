@@ -45,6 +45,22 @@ agent.run(question, force={"table_picker": ["shop.orders_archive"]}).sql
 # SELECT COUNT(*) FROM orders_archive WHERE city = 'Delhi'    (right)
 ```
 
+## Use your own model
+
+Any local server with an OpenAI-style address should work, such as vLLM, llama.cpp, Ollama or LM Studio. No GPU or PyTorch is needed on the machine that runs the agent. Edit the address and model name in [configs/toy-server.json](configs/toy-server.json), then:
+
+```bash
+python -m nightshift.run configs/toy-server.json
+```
+
+Good to know:
+
+- **Thinking models:** turn thinking off, or the short answers get cut off. On vLLM, add `"extra": {"chat_template_kwargs": {"enable_thinking": false}}`.
+- **API key:** put it in an environment variable and give that variable's name as `api_key_env`. Never put the key in the config, because the config is saved with each run.
+- **Scores:** servers return only the 20 most likely tokens, so unlikely options share one low score. Loading the model with `"kind": "hf"` gives exact scores.
+
+This has been tested against a stand-in server only, not yet against each real one.
+
 ## Run it on BIRD
 
 Open [notebooks/kaggle_baseline.ipynb](notebooks/kaggle_baseline.ipynb) on Kaggle with a GPU. It starts with 20 questions and estimates the time for the rest.
@@ -65,3 +81,7 @@ pytest
 - [ ] One trained add-on
 - [ ] The overnight loop
 - [ ] Results
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

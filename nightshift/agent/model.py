@@ -159,4 +159,7 @@ def load_model(config: dict) -> Model:
         return ToyModel()
     if kind == "hf":
         return HFModel(**options)
+    if kind == "server":
+        from .server import ServerModel
+        return ServerModel(**options)
     raise ValueError(f"unknown model kind: {kind}")

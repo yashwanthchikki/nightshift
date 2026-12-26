@@ -8,6 +8,7 @@ version = "0.0.1"
 description = "Overnight improvement for offline agents that share a model they cannot change."
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
