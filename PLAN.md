@@ -241,6 +241,23 @@ Kaggle: about 30 GPU hours a week, 12 hours per session, two T4s with 16 GB each
 - **Runs with no GPU in five minutes.** A toy example on a fake database, so a visitor sees the loop work before installing anything heavy.
 - **Shows its reasoning.** Each night writes a one-page report: what failed, which node was blamed, what changed, and whether it went live.
 
+### Fixed input length
+
+Every question should give the model an input of the same size. Two settings control it:
+
+| Setting | What it fixes | Status |
+|---|---|---|
+| `question_tokens` | Room for the question and its hint together. 256 for BIRD | Built, for the test agent |
+| `card_tokens` | Length of a vector card, however long the original prompt was | Comes with vector cards |
+
+- **A node's length** is its own prompt plus the room for a question. It is worked out once, at the start, so a short prompt never takes a long context.
+- **Short questions are padded.** The padding is hidden from the model, so the answer does not change.
+- **Long questions lose their middle** and the run is marked. Set `too_long` to `refuse` to turn them away instead.
+- **The SQL writer** sees different tables each time, so it uses multiples of 512 instead of one length.
+- **Hugging Face only.** Other servers arrange their own input. There, only the limit on the question applies, and its size is an estimate.
+- **Not yet faster.** Padding alone adds a little work. The gain should come from compiling the model once for each fixed size, which is not built and needs a real GPU to measure.
+- **Packed agents** do not have this limit yet.
+
 ### What works where
 
 Vector cards cannot work everywhere, because most servers accept only text. So there are two kinds of card, and the same loop runs on both.

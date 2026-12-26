@@ -22,7 +22,8 @@ class Decision:
     scores: list[float] = field(default_factory=list)  # same order as options
     forced: bool = False  # set from outside, not made by the model
     prompt: str = ""
-    prompt_tokens: int = 0
+    prompt_tokens: int = 0  # without padding
+    length: int = 0  # fixed input length, padding included. 0 = not fixed
     output_tokens: int = 0
     seconds: float = 0.0
 
@@ -41,6 +42,7 @@ class Run:
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex)  # sent out with the answer
     session: str = ""  # which conversation it belongs to, if the app has one
     time: float = field(default_factory=time.time)
+    cut: bool = False  # the question or hint was too long and lost its middle
     result: dict[str, Any] = field(default_factory=dict)  # filled in by the checker
 
     def decision(self, node: str) -> Decision | None:

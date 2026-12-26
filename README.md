@@ -109,6 +109,8 @@ Good to know:
 - **API key:** put it in an environment variable and give that variable's name as `api_key_env`. Never put the key in the config, because the config is saved with each run.
 - **Scores:** servers return only the 20 most likely tokens, so unlikely options share one low score. Loading the model with `"kind": "hf"` gives exact scores.
 
+- **Question size:** set `"question_tokens": 256` under `agent` to give every question the same room. Longer ones lose their middle and are marked in the log, or are turned away with `"too_long": "refuse"`. With `"kind": "hf"`, short ones are padded too, so each node's input stays one fixed length (the SQL writer uses a few).
+
 This has been tested against a stand-in server only, not yet against each real one.
 
 ## Run it on BIRD

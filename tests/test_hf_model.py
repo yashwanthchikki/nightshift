@@ -76,3 +76,40 @@ def test_vectors_in_place_of_text_give_the_same_answer(folder):
 def test_samples(folder):
     m = HFModel(folder, dtype="float32", device="cpu")
     assert m.sample("hello", 6, 3) == m.sample("hello", 6, 3) and len(set(m.sample("hello", 6, 3))) > 1
+
+
+@pytest.mark.parametrize("extra", [0, 1, 300])
+def test_padding_does_not_change_the_answer(folder, extra):
+    m = HFModel(folder, dtype="float32", device="cpu")
+    labels, prompt = m.labels(20), "pick one of these"
+    length = m.size(prompt) + extra
+    plain, padded = m.score(prompt, labels), m.score(prompt, labels, length)
+    assert padded.scores == pytest.approx(plain.scores, abs=1e-4)
+    assert padded.prompt_tokens == plain.prompt_tokens
+    assert m.write(prompt, 12, length).text == m.write(prompt, 12).text
+
+
+def test_every_question_gives_the_same_input_length(folder, tmp_path):
+    m = HFModel(folder, dtype="float32", device="cpu", max_prompt_tokens=100_000)
+    tables = read_tables(build_toy(str(tmp_path)).databases)
+    agent = Agent(m, tables, max_new_tokens=4, question_tokens=64)
+    seen = []
+    original = m.model.forward
+    m.model.forward = lambda *a, **k: (seen.append(k["input_ids"].shape[1]), original(*a, **k))[1]
+    lengths = set()
+    for q, hint in (("Hi?", ""), ("How many orders are there in Pune?", "city is a name"),
+                    ("ships " * 200, "x " * 200), ("\u091c\u0939\u093e\u091c " * 50, "")):
+        seen.clear()
+        run = agent.run(q, hint, force={"router": "decompose"})
+        assert not run.error
+        lengths.add((run.decision("table_picker").length, run.decision("planner").length))
+        assert seen[0] == agent.lengths["table_picker"] and agent.lengths["planner"] in seen
+        assert run.decision("sql_writer").length % 512 == 0
+    assert len(lengths) == 1
+    m.model.forward = original
+
+
+def test_shorten_keeps_both_ends(folder):
+    m = HFModel(folder, dtype="float32", device="cpu")
+    short = m.shorten("start " + "middle " * 90 + "end", 40)
+    assert short.startswith("start") and short.endswith("end") and m.count(short) <= 40

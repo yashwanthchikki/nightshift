@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Sequence
 
-from .model import ModelError, Scored, Written
+from .model import ModelError, Scored, Written, cut_middle
 
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -46,6 +46,22 @@ class ServerModel:
             raise ValueError(f"{n} options, but there are only {len(every)} labels")
         return every[:n]
 
+    def shorten(self, text: str, limit: int) -> str:
+        """An estimate, because the tokenizer is on the server. It assumes three bytes a token."""
+        if len(text.encode()) <= 3 * limit:
+            return text
+        for keep in range(min(len(text), 3 * limit), 0, -1):
+            short = " ... ".join(h.strip() for h in cut_middle(text, keep))
+            if len(short.encode()) <= 3 * limit:
+                return short
+        return ""
+
+    def count(self, text: str) -> int:
+        return -(-len(text.encode()) // 3)
+
+    def size(self, prompt: str) -> None:
+        return None  # the server arranges its own input
+
     def _post(self, body: dict) -> dict:
         headers = {"Content-Type": "application/json"}
         if self.key:
@@ -74,7 +90,7 @@ class ServerModel:
                             "temperature": 0, "max_tokens": max_tokens, **more, **self.extra})
         return reply["choices"][0], reply.get("usage") or {}
 
-    def score(self, prompt: str, labels: Sequence[str]) -> Scored:
+    def score(self, prompt: str, labels: Sequence[str], length: int | None = None) -> Scored:
         """Score each label from the server's list of likely first tokens.
 
         Servers return only the top few (20 here), so labels outside it share one low score.
@@ -110,7 +126,7 @@ class ServerModel:
                              "If this is a thinking model, turn thinking off with `extra`.")
         return Scored(scores, usage.get("prompt_tokens", 0))
 
-    def write(self, prompt: str, max_new_tokens: int) -> Written:
+    def write(self, prompt: str, max_new_tokens: int, length: int | None = None) -> Written:
         choice, usage = self._chat(prompt, max_new_tokens)
         return Written(choice["message"].get("content") or "", usage.get("prompt_tokens", 0),
                        usage.get("completion_tokens", 0))

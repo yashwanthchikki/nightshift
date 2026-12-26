@@ -105,11 +105,32 @@ def test_final_set_is_locked(tmp_path):
 def test_one_bad_question_does_not_stop_the_night(tmp_path, monkeypatch):
     original = ToyModel.write
 
-    def write(self, prompt, limit):
+    def write(self, prompt, limit, length=None):
         if "refunds in Pune" in prompt:
             raise ModelError("out of GPU memory")
-        return original(self, prompt, limit)
+        return original(self, prompt, limit, length)
 
     monkeypatch.setattr(ToyModel, "write", write)
     summary = run_benchmark(config(tmp_path), "learn", tmp_path / "x")
     assert summary["questions"] == 7 and summary["errors"] == {"model": 1}
+
+
+@pytest.mark.parametrize("text", ["word " * 500, "ship" * 900, "\u091c\u0939\u093e\u091c " * 300])
+def test_server_question_is_cut_to_size(text):
+    from nightshift.agent.server import ServerModel
+    m = ServerModel("m", "http://x/v1")
+    short = m.shorten(text, 64)
+    assert m.count(short) <= 64 and " ... " in short
+    assert m.shorten("How many ships?", 64) == "How many ships?"
+
+
+def test_long_question_is_cut_or_refused(tmp_path):
+    tables = read_tables(build_toy(str(tmp_path)).databases)
+    long = "How many orders " + "please " * 100 + "are there in Pune?"
+    run = Agent(ToyModel(), tables, max_tables=2, question_tokens=32).run(long, "a hint " * 50)
+    assert run.cut and not run.error and run.sql.endswith("city = 'Pune'")
+    assert run.question == long  # the log keeps what was really asked
+    run = Agent(ToyModel(), tables, question_tokens=32, too_long="refuse").run(long)
+    assert "longer than 32" in run.error and not run.decisions
+    run = Agent(ToyModel(), tables, question_tokens=32).run("How many orders are there in Pune?")
+    assert not run.cut

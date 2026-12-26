@@ -28,13 +28,31 @@ class Written:
     output_tokens: int
 
 
+def cut_middle(items: Sequence, limit: int) -> tuple[Sequence, Sequence]:
+    """Keep the start and the end, because either one may hold what is being asked."""
+    tail = limit // 2
+    return items[: limit - tail], items[len(items) - tail:]
+
+
 class Model(Protocol):
     def labels(self, n: int) -> list[str]:
         """Return n short labels that this model can score in one step."""
 
-    def score(self, prompt: str, labels: Sequence[str]) -> Scored: ...
+    # `length` pads the input to exactly that many tokens. The padding is hidden from the model,
+    # so the answer stays the same. Models that cannot do this ignore it.
 
-    def write(self, prompt: str, max_new_tokens: int) -> Written: ...
+    def score(self, prompt: str, labels: Sequence[str], length: int | None = None) -> Scored: ...
+
+    def write(self, prompt: str, max_new_tokens: int, length: int | None = None) -> Written: ...
+
+    def shorten(self, text: str, limit: int) -> str:
+        """Cut text to at most `limit` tokens. Text that fits comes back unchanged."""
+
+    def count(self, text: str) -> int:
+        """How many tokens a piece of text takes."""
+
+    def size(self, prompt: str) -> int | None:
+        """How many tokens a prompt takes, or None if this model cannot pad its input."""
 
     def sample(self, prompt: str, max_new_tokens: int, n: int) -> list[str]:
         """Write n different attempts. Replay uses these to test a node that writes text."""
@@ -57,7 +75,20 @@ class ToyModel:
     def _question(prompt: str) -> str:
         return prompt.rsplit("Question:", 1)[1].split("\n", 1)[0]
 
-    def score(self, prompt: str, labels: Sequence[str]) -> Scored:
+    def shorten(self, text: str, limit: int) -> str:
+        words = text.split()
+        if len(words) <= limit:
+            return text
+        head, tail = cut_middle(words, limit - 1)
+        return " ".join([*head, "...", *tail])
+
+    def count(self, text: str) -> int:
+        return len(text.split())
+
+    def size(self, prompt: str) -> None:
+        return None
+
+    def score(self, prompt: str, labels: Sequence[str], length: int | None = None) -> Scored:
         asked = self._words(self._question(prompt))
         scores = []
         for label in labels:
@@ -66,7 +97,7 @@ class ToyModel:
             scores.append(len(asked & words) / (1 + 0.1 * len(words)))
         return Scored(scores, len(prompt.split()))
 
-    def write(self, prompt: str, max_new_tokens: int) -> Written:
+    def write(self, prompt: str, max_new_tokens: int, length: int | None = None) -> Written:
         question = self._question(prompt)
         table = re.search(r'CREATE TABLE "?(\w+)"?', prompt)
         if table is None:  # the planner prompt shows no tables
@@ -130,6 +161,44 @@ class HFModel:
             raise ModelError(f"prompt has {len(ids)} tokens, limit is {self.max_prompt_tokens}")
         return self.torch.tensor([ids], device=self.device)
 
+    def _pad_id(self) -> int:
+        pad = self.tokenizer.pad_token_id
+        return pad if pad is not None else self.tokenizer.eos_token_id
+
+    def _pad(self, ids, length: int | None):
+        """Pad on the left, so that the last token is always the last word of the prompt."""
+        real = ids.shape[1]
+        length = length or real
+        if real > length:
+            raise ModelError(f"prompt has {real} tokens, but this node is fixed at {length}")
+        padded = self.torch.full((1, length), self._pad_id(), device=self.device)
+        padded[:, length - real:] = ids
+        mask = self.torch.zeros_like(padded)
+        mask[:, length - real:] = 1
+        return padded, mask
+
+    def count(self, text: str) -> int:
+        return len(self.tokenizer.encode(text, add_special_tokens=False))
+
+    def size(self, prompt: str) -> int:
+        return self._encode(prompt).shape[1]
+
+    def shorten(self, text: str, limit: int) -> str:
+        def ids(t: str) -> list[int]:
+            return self.tokenizer.encode(t, add_special_tokens=False)
+
+        whole = ids(text)
+        if len(whole) <= limit:
+            return text
+        # Joining the two halves can add a token or two, so check and tighten.
+        for keep in range(limit - len(ids(" ... ")), 0, -1):
+            halves = [self.tokenizer.decode(h).replace("\ufffd", "").strip() if h else ""
+                      for h in cut_middle(whole, keep)]
+            short = " ... ".join(halves).strip()
+            if len(ids(short)) <= limit:
+                return short
+        return ""
+
     @contextmanager
     def _guard(self):
         try:
@@ -139,29 +208,29 @@ class HFModel:
             self.torch.cuda.empty_cache()
             raise ModelError("out of GPU memory") from e
 
-    def score(self, prompt: str, labels: Sequence[str]) -> Scored:
+    def score(self, prompt: str, labels: Sequence[str], length: int | None = None) -> Scored:
         ids = self._encode(prompt)
+        padded, mask = self._pad(ids, length)
         with self._guard():
-            logits = self.model(input_ids=ids, logits_to_keep=1).logits[0, -1].float()
+            logits = self.model(input_ids=padded, attention_mask=mask, logits_to_keep=1,
+                                position_ids=(mask.cumsum(-1) - 1).clamp(min=0)).logits[0, -1].float()
         logp = self.torch.log_softmax(logits, dim=-1)
         return Scored([logp[self._label_ids[x]].item() for x in labels], ids.shape[1])
 
-    def write(self, prompt: str, max_new_tokens: int) -> Written:
+    def write(self, prompt: str, max_new_tokens: int, length: int | None = None) -> Written:
         ids = self._encode(prompt)
-        pad = self.tokenizer.pad_token_id
+        padded, mask = self._pad(ids, length)
         with self._guard():
             out = self.model.generate(
-                input_ids=ids, attention_mask=self.torch.ones_like(ids),
+                input_ids=padded, attention_mask=mask,
                 max_new_tokens=max_new_tokens, do_sample=False, temperature=None,
-                top_p=None, top_k=None,
-                pad_token_id=pad if pad is not None else self.tokenizer.eos_token_id)
-        new = out[0, ids.shape[1]:]
+                top_p=None, top_k=None, pad_token_id=self._pad_id())
+        new = out[0, padded.shape[1]:]
         return Written(self.tokenizer.decode(new, skip_special_tokens=True),
                        ids.shape[1], len(new))
 
     def sample(self, prompt: str, max_new_tokens: int, n: int) -> list[str]:
         ids = self._encode(prompt)
-        pad = self.tokenizer.pad_token_id
         texts = []
         for seed in range(n):  # one at a time, to stay inside a small GPU
             self.torch.manual_seed(seed)
@@ -169,7 +238,7 @@ class HFModel:
                 out = self.model.generate(
                     input_ids=ids, attention_mask=self.torch.ones_like(ids),
                     max_new_tokens=max_new_tokens, do_sample=True, temperature=0.8, top_p=0.95,
-                    pad_token_id=pad if pad is not None else self.tokenizer.eos_token_id)
+                    pad_token_id=self._pad_id())
             texts.append(self.tokenizer.decode(out[0, ids.shape[1]:], skip_special_tokens=True))
         return texts
 

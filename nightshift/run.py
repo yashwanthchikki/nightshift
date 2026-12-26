@@ -43,6 +43,7 @@ def summarise(runs: list[Run]) -> dict:
         "right_database": share(sum(r.db_id == r.result["gold_db_id"] for r in counted)),
         "all_needed_tables_picked": share(sum(map(covers, counted))),
         "split_into_steps": share(sum(r.decision("planner") is not None for r in counted)),
+        "questions_cut": sum(r.cut for r in counted),
         "prompt_tokens_per_question": share(sum(d.prompt_tokens for r in counted for d in r.decisions)),
         "seconds_per_question": share(sum(d.seconds for r in counted for d in r.decisions)),
         "errors": dict(errors.most_common()),
@@ -94,6 +95,7 @@ def run_benchmark(config: dict, split: str, out: Path, limit: int | None = None,
         meta_path.write_text(json.dumps({
             "fingerprint": fingerprint, "config": config, "split": split, "commit": _commit(),
             "python": platform.python_version(), "tables": len(tables),
+            "fixed_lengths": agent.lengths,
             "split_sizes": {k: len(v) for k, v in data.splits.items()}}, indent=2))
         (out / "splits.json").write_text(json.dumps(
             {k: [q.id for q in v] for k, v in data.splits.items()}))
