@@ -94,8 +94,10 @@ def main() -> None:
     correct = [r for r in runs if r.result["correct"] and not r.result.get("easy_to_match")]
     started = time.monotonic()
 
+    share = 1.0  # how much of the time may be used so far
+
     def in_time() -> bool:
-        return a.max_hours is None or time.monotonic() - started < a.max_hours * 3600
+        return a.max_hours is None or time.monotonic() - started < share * a.max_hours * 3600
 
     def alternatives(run, node):
         return agent.alternatives(run, node, a.tries)
@@ -130,11 +132,12 @@ def main() -> None:
                 print(f"{tag} {i}/{len(cases)}", flush=True)
         return out
 
-    verdicts = blame_all(failed, a.run / "blame.jsonl", "failures")
-    report = {"natural": score_natural(failed[: len(verdicts)], verdicts)}
-    spent = [v.seconds for v in verdicts]
-
+    report: dict = {}
+    spent: list[float] = []
     if a.planted:
+        # These go first and get at most half the time. Real failures can take many hours, and
+        # would otherwise leave no time to measure how accurate replay is.
+        share = 0.5
         # Planted runs are saved, so that a second session tests the same ones.
         log = RunLog(a.run / "planted.jsonl")
         planted = log.read()
@@ -153,6 +156,11 @@ def main() -> None:
         report["planted"] = score_planted([r.result["planted_at"] for r in planted], planted,
                                           found, runs)
         spent += [v.seconds for v in found]
+        share = 1.0
+
+    verdicts = blame_all(failed, a.run / "blame.jsonl", "failures")
+    report["natural"] = score_natural(failed[: len(verdicts)], verdicts)
+    spent += [v.seconds for v in verdicts]
     report["seconds_per_failure"] = round(sum(spent) / len(spent), 3) if spent else None
     (a.run / "blame_summary.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))

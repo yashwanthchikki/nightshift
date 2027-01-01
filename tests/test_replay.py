@@ -67,8 +67,10 @@ def test_whole_command_on_the_toy_and_carrying_on(tmp_path):
     run_benchmark(config, "learn", out)
 
     def replay():
-        subprocess.run([sys.executable, "-m", "nightshift.replay", str(out), "--planted", "10"],
-                       check=True, capture_output=True)
+        done = subprocess.run([sys.executable, "-m", "nightshift.replay", str(out), "--planted", "10"],
+                              check=True, capture_output=True, text=True)
+        # Real failures can use up all the time, so the planted ones must come first.
+        assert done.stdout.index("planted 10/10") < done.stdout.index("failures 2/2")
         return json.loads((out / "blame_summary.json").read_text())
 
     first = replay()
